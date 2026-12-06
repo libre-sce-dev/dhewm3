@@ -1,0 +1,294 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
+Date: Sun, 6 Dec 2026 17:22:43 +0000
+Subject: [PATCH 3/3] PS4: game data in add-on content
+
+The add-on content installed for the title (packages of category "ac"
+with its title id) is mounted when the filesystem is set up, as
+/addcont0, /addcont1 and so on, and each one's folder is searched for
+game data like fs_basepath is: base/pak000.pk4, d3xp/pak000.pk4. They
+come after fs_basepath, the package's folder, which has the demo's game
+data; the full game is base/, so it is found first and played when it
+is there.
+
+ListMods() and HasD3XP() look in them too (GetSearchRoots()), so the
+expansion and the mods in add-on content are in the menus.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01EVpxQiKL3WgSGtknvbYgS7
+---
+ neo/framework/FileSystem.cpp |  53 +++++++++++++-----
+ neo/sys/cmake/PS4.cmake      |   4 ++
+ neo/sys/linux/main.cpp       |   3 +-
+ neo/sys/ps4/ps4_addcont.cpp  | 105 +++++++++++++++++++++++++++++++++++
+ neo/sys/sys_public.h         |   6 ++
+ 5 files changed, 156 insertions(+), 15 deletions(-)
+ create mode 100644 neo/sys/ps4/ps4_addcont.cpp
+
+diff --git a/neo/framework/FileSystem.cpp b/neo/framework/FileSystem.cpp
+index 7edeb4d..9498a83 100644
+--- a/neo/framework/FileSystem.cpp
++++ b/neo/framework/FileSystem.cpp
+@@ -449,6 +449,7 @@ private:
+ 	int						GetFileListTree( const char *relativePath, const idStrList &extensions, idStrList &list, idHashIndex &hashIndex, const char* gamedir = NULL );
+ 	pack_t *				LoadZipFile( const char *zipfile );
+ 	void					AddGameDirectory( const char *path, const char *dir );
++	void					GetSearchRoots( idStrList &roots );
+ 	void					SetupGameDirectories( const char *gameName );
+ 	void					Startup( void );
+ 							// some files can be obtained from directories without compromising si_pure
+@@ -1714,15 +1715,12 @@ idModList *idFileSystemLocal::ListMods( void ) {
+ 
+ 	idModList	*list = new idModList;
+ 
+-	const char	*search[ 4 ];
++	idStrList	search;
+ 	int			isearch;
+ 
+-	search[0] = fs_savepath.GetString();
+-	search[1] = fs_devpath.GetString();
+-	search[2] = fs_basepath.GetString();
+-	search[3] = fs_cdpath.GetString();
++	GetSearchRoots( search );
+ 
+-	for ( isearch = 0; isearch < 4; isearch++ ) {
++	for ( isearch = 0; isearch < search.Num(); isearch++ ) {
+ 		// skip empty cdpath or such, so we don't search C:\ or / -_-
+ 		if ( search[ isearch ][ 0 ] == '\0' ) {
+ 			continue;
+@@ -1759,7 +1757,7 @@ idModList *idFileSystemLocal::ListMods( void ) {
+ 	// read the descriptions for each mod - search all paths
+ 	for ( i = 0; i < list->mods.Num(); i++ ) {
+ 
+-		for ( isearch = 0; isearch < 4; isearch++ ) {
++		for ( isearch = 0; isearch < search.Num(); isearch++ ) {
+ 
+ 			idStr descfile = BuildOSPath( search[ isearch ], list->mods[ i ], "description.txt" );
+ 			FILE *f = OpenOSFile( descfile, "r" );
+@@ -1776,7 +1774,7 @@ idModList *idFileSystemLocal::ListMods( void ) {
+ 			}
+ 		}
+ 
+-		if ( isearch == 4 ) {
++		if ( isearch == search.Num() ) {
+ 			list->descriptions.Append( list->mods[ i ] );
+ 		}
+ 	}
+@@ -2144,6 +2142,28 @@ void idFileSystemLocal::AddGameDirectory( const char *path, const char *dir ) {
+ 	}
+ }
+ 
++/*
++================
++idFileSystemLocal::GetSearchRoots
++
++  The folders that ListMods() and HasD3XP() look for game directories in:
++  fs_savepath, fs_devpath, fs_basepath and fs_cdpath (and on the PS4,
++  the add-on content's).
++================
++*/
++void idFileSystemLocal::GetSearchRoots( idStrList &roots ) {
++	roots.Clear();
++	roots.Append( fs_savepath.GetString() );
++	roots.Append( fs_devpath.GetString() );
++	roots.Append( fs_basepath.GetString() );
++	roots.Append( fs_cdpath.GetString() );
++#ifdef __ORBIS__
++	for ( int i = 0; Sys_GetAddcontDir( i ) != NULL; i++ ) {
++		roots.Append( Sys_GetAddcontDir( i ) );
++	}
++#endif
++}
++
+ /*
+ ================
+ idFileSystemLocal::SetupGameDirectories
+@@ -2162,6 +2182,14 @@ void idFileSystemLocal::SetupGameDirectories( const char *gameName ) {
+ 		AddGameDirectory( fs_basepath.GetString(), gameName );
+ 	}
+ 
++#ifdef __ORBIS__
++	// the PS4's add-on content: the full game's, the expansion's.
++	// It comes after the basepath, which has the demo's game data.
++	for ( int i = 0; Sys_GetAddcontDir( i ) != NULL; i++ ) {
++		AddGameDirectory( Sys_GetAddcontDir( i ), gameName );
++	}
++#endif
++
+ 	// setup devpath
+ 	if ( fs_devpath.GetString()[0] ) {
+ 		AddGameDirectory( fs_devpath.GetString(), gameName );
+@@ -3744,13 +3772,10 @@ bool idFileSystemLocal::HasD3XP( void ) {
+ 	// check for d3xp's d3xp/pak000.pk4 in any search path
+ 	// checking wether the pak is loaded by checksum wouldn't be enough:
+ 	// we may have a different fs_game right now but still need to reply that it's installed
+-	const char	*search[4];
++	idStrList	search;
+ 	idFile		*pakfile;
+-	search[0] = fs_savepath.GetString();
+-	search[1] = fs_devpath.GetString();
+-	search[2] = fs_basepath.GetString();
+-	search[3] = fs_cdpath.GetString();
+-	for ( i = 0; i < 4; i++ ) {
++	GetSearchRoots( search );
++	for ( i = 0; i < search.Num(); i++ ) {
+ 		pakfile = OpenExplicitFileRead( BuildOSPath( search[ i ], "d3xp", "pak000.pk4" ) );
+ 		if ( pakfile ) {
+ 			CloseFile( pakfile );
+diff --git a/neo/sys/cmake/PS4.cmake b/neo/sys/cmake/PS4.cmake
+index d7a48c3..e336694 100644
+--- a/neo/sys/cmake/PS4.cmake
++++ b/neo/sys/cmake/PS4.cmake
+@@ -36,3 +36,7 @@ foreach(game base d3xp)
+ 		target_sources(${game} PRIVATE sys/ps4/ps4_eh_frame.cpp)
+ 	endif()
+ endforeach()
++
++# The game data in the title's add-on content (sys/ps4/ps4_addcont.cpp),
++# with libSceAppContent, which SDL2 links too.
++target_sources(${DHEWM3BINARY} PRIVATE sys/ps4/ps4_addcont.cpp)
+diff --git a/neo/sys/linux/main.cpp b/neo/sys/linux/main.cpp
+index 12ce170..39db175 100644
+--- a/neo/sys/linux/main.cpp
++++ b/neo/sys/linux/main.cpp
+@@ -214,7 +214,8 @@ bool Sys_GetPath(sysPath_t type, idStr &path) {
+ 	switch(type) {
+ 	case PATH_BASE:
+ #ifdef __ORBIS__
+-		// The game data is in the package, next to the executable.
++		// The game data is in the package, next to the executable
++		// (and in the add-on content, see Sys_GetAddcontDir()).
+ 		if (Sys_GetPath(PATH_EXE, path)) {
+ 			path = path.StripFilename();
+ 			return true;
+diff --git a/neo/sys/ps4/ps4_addcont.cpp b/neo/sys/ps4/ps4_addcont.cpp
+new file mode 100644
+index 0000000..a534d74
+--- /dev/null
++++ b/neo/sys/ps4/ps4_addcont.cpp
+@@ -0,0 +1,105 @@
++/*
++===========================================================================
++
++dhewm3 on the PS4: game data in add-on content.
++
++This file is part of the Doom 3 GPL Source Code ("Doom 3 Source Code"),
++and under the same license: the GNU General Public License, version 3 or
++(at your option) any later version.
++
++===========================================================================
++*/
++
++/*
++ * libSceSysmodule and libSceAppContent: the title's add-on content (the
++ * packages of category "ac" with its title id), which the system mounts as
++ * /addcont0, /addcont1 and so on. Each one's folder is searched for game
++ * data like fs_basepath is: base/pak000.pk4, d3xp/pak000.pk4.
++ */
++
++#include <string.h>
++
++#include "sys/platform.h"
++#include "framework/Common.h"
++#include "sys/sys_public.h"
++
++#define PS4_SYSMODULE_APP_CONTENT 0x00b4
++#define PS4_ADDCONT_MAX 64
++
++typedef struct {
++	char data[17];
++	char padding[3];
++} ps4EntitlementLabel_t;
++
++typedef struct {
++	ps4EntitlementLabel_t label;
++	unsigned int status;
++} ps4AddcontInfo_t;
++
++typedef struct {
++	char data[16];
++} ps4MountPoint_t;
++
++extern "C" {
++int sceSysmoduleLoadModule( unsigned short id );
++int sceAppContentInitialize( const void *init, void *boot );
++int sceAppContentGetAddcontInfoList( unsigned int serviceLabel,
++		ps4AddcontInfo_t *list, unsigned int size, unsigned int *count );
++int sceAppContentAddcontMount( unsigned int serviceLabel,
++		const ps4EntitlementLabel_t *label, ps4MountPoint_t *mountPoint );
++}
++
++/*
++================
++Sys_GetAddcontDir
++
++The folder of the add-on content number index, mounted on first use,
++or NULL when there are no more.
++================
++*/
++const char *Sys_GetAddcontDir( int index ) {
++	static ps4MountPoint_t dirs[PS4_ADDCONT_MAX];
++	static int numDirs = -1;
++
++	if ( numDirs < 0 ) {
++		static ps4AddcontInfo_t list[PS4_ADDCONT_MAX];
++		unsigned char init[32] = { 0 };
++		unsigned char boot[40] = { 0 };
++		unsigned int count = 0;
++		int err;
++
++		numDirs = 0;
++
++		// SDL may have done both already, which is no error to us
++		sceSysmoduleLoadModule( PS4_SYSMODULE_APP_CONTENT );
++		sceAppContentInitialize( init, boot );
++
++		err = sceAppContentGetAddcontInfoList( 0, list, PS4_ADDCONT_MAX, &count );
++		if ( err < 0 ) {
++			common->Printf( "Couldn't list the add-on content: 0x%08x\n", (unsigned)err );
++			count = 0;
++		}
++
++		for ( unsigned int i = 0; i < count && i < PS4_ADDCONT_MAX; i++ ) {
++			ps4MountPoint_t *dir = &dirs[numDirs];
++
++			memset( dir, 0, sizeof( *dir ) );
++			list[i].label.data[sizeof( list[i].label.data ) - 1] = '\0';
++			err = sceAppContentAddcontMount( 0, &list[i].label, dir );
++			if ( err < 0 || dir->data[0] == '\0' ) {
++				common->Printf( "Couldn't mount add-on content %s (status %u): 0x%08x\n",
++								list[i].label.data, list[i].status, (unsigned)err );
++				continue;
++			}
++
++			dir->data[sizeof( dir->data ) - 1] = '\0';
++			common->Printf( "Add-on content %s is %s\n", list[i].label.data, dir->data );
++			numDirs++;
++		}
++	}
++
++	if ( index < 0 || index >= numDirs ) {
++		return NULL;
++	}
++	return dirs[index].data;
++}
+diff --git a/neo/sys/sys_public.h b/neo/sys/sys_public.h
+index 1abf4cb..868fe1c 100644
+--- a/neo/sys/sys_public.h
++++ b/neo/sys/sys_public.h
+@@ -285,6 +285,12 @@ bool			Sys_GetPath(sysPath_t type, idStr &path);
+ // returns -1 if directory was not found (the list is cleared)
+ int				Sys_ListFiles( const char *directory, const char *extension, idList<class idStr> &list );
+ 
++#ifdef __ORBIS__
++// the folder of the PS4's add-on content number index (game data, searched
++// like fs_basepath), mounted on first use, or NULL when there are no more
++const char *	Sys_GetAddcontDir( int index );
++#endif
++
+ /*
+ ==============================================================
+ 
+-- 
+2.43.0
+

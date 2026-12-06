@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<psproject xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           fmt="gp4" version="1000">
+  <volume>
+    <volume_type>pkg_ps4_ac_data</volume_type>
+    <volume_id>PS4VOLUME</volume_id>
+    <volume_ts>2026-12-05T00:00:00</volume_ts>
+    <package content_id="IV0000-DHEW00003_00-DOOM3FULLGAME000"
+             passcode="00000000000000000000000000000000"
+             entitlement_key="00000000000000000000000000000000" />
+  </volume>
+  <files img_no="0">
+    <file targ_path="sce_sys/param.sfo" orig_path="sce_sys/fullgame.sfo" />
+    <file targ_path="sce_sys/icon0.png" orig_path="sce_sys/icon0.png" />
+    <file targ_path="base/pak000.pk4" orig_path="base/pak000.pk4" />
+    <file targ_path="base/pak001.pk4" orig_path="base/pak001.pk4" />
+    <file targ_path="base/pak002.pk4" orig_path="base/pak002.pk4" />
+    <file targ_path="base/pak003.pk4" orig_path="base/pak003.pk4" />
+    <file targ_path="base/pak004.pk4" orig_path="base/pak004.pk4" />
+    <file targ_path="base/pak005.pk4" orig_path="base/pak005.pk4" />
+    <file targ_path="base/pak006.pk4" orig_path="base/pak006.pk4" />
+    <file targ_path="base/pak007.pk4" orig_path="base/pak007.pk4" />
+    <file targ_path="base/pak008.pk4" orig_path="base/pak008.pk4" />
+  </files>
+  <rootdir>
+    <dir targ_name="sce_sys" />
+    <dir targ_name="base" />
+  </rootdir>
+</psproject>

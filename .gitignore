@@ -1,0 +1,4 @@
+*.pkg
+base/*.pk4
+d3xp/
+sce_sys/*.sfo
