@@ -178,6 +178,5 @@ VERSION="$(printf '%02d.%d%d' "${MAJOR}" "${MINOR}" "${PATCH}")"
            "${APP0}/sce_sys/param.sfo" || exit 1
 
 cd "${APP0}" || exit 1
-mapfile -t FILES < <(find . -type f | sed 's|^\./||' | LC_ALL=C sort)
-"${MKGP4}" -c "${CONTENT_ID}" -o dhewm3.gp4 "${FILES[@]}" || exit 1
+"${MKGP4}" -c "${CONTENT_ID}" -o dhewm3.gp4 . || exit 1
 "${MKPKG}" -o "${SCRIPT_DIR}" dhewm3.gp4 || exit 1
