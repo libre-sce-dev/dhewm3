@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Sun, 6 Dec 2026 17:22:43 +0000
-Subject: [PATCH 3/3] PS4: game data in add-on content
+Subject: [PATCH 2/2] PS4: game data in add-on content
 
 The add-on content installed for the title (packages of category "ac"
 with its title id) is mounted when the filesystem is set up, as
@@ -136,22 +136,22 @@ index 7edeb4d..9498a83 100644
  		if ( pakfile ) {
  			CloseFile( pakfile );
 diff --git a/neo/sys/cmake/PS4.cmake b/neo/sys/cmake/PS4.cmake
-index d7a48c3..e336694 100644
+index 1706282..60dfe53 100644
 --- a/neo/sys/cmake/PS4.cmake
 +++ b/neo/sys/cmake/PS4.cmake
-@@ -36,3 +36,7 @@ foreach(game base d3xp)
- 		target_sources(${game} PRIVATE sys/ps4/ps4_eh_frame.cpp)
- 	endif()
- endforeach()
+@@ -28,3 +28,7 @@ if(HARDLINK_GAME)
+ endif()
+ 
+ set_property(TARGET ${DHEWM3BINARY} APPEND_STRING PROPERTY LINK_FLAGS " -rdynamic")
 +
 +# The game data in the title's add-on content (sys/ps4/ps4_addcont.cpp),
 +# with libSceAppContent, which SDL2 links too.
 +target_sources(${DHEWM3BINARY} PRIVATE sys/ps4/ps4_addcont.cpp)
 diff --git a/neo/sys/linux/main.cpp b/neo/sys/linux/main.cpp
-index 12ce170..39db175 100644
+index cd5e5a5..9033df3 100644
 --- a/neo/sys/linux/main.cpp
 +++ b/neo/sys/linux/main.cpp
-@@ -214,7 +214,8 @@ bool Sys_GetPath(sysPath_t type, idStr &path) {
+@@ -213,7 +213,8 @@ bool Sys_GetPath(sysPath_t type, idStr &path) {
  	switch(type) {
  	case PATH_BASE:
  #ifdef __ORBIS__

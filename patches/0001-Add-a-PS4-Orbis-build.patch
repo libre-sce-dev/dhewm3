@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
-Date: Sun, 6 Dec 2026 17:22:38 +0000
-Subject: [PATCH 2/3] Add a PS4 (Orbis) build
+Date: Mon, 7 Dec 2026 06:33:36 +0000
+Subject: [PATCH 1/2] Add a PS4 (Orbis) build
 
 A build with the ps4-homebrew-dev SDK (ORBIS, __ORBIS__) makes the
 programs of a PS4 package: sys/cmake/PS4.cmake. The PS4 build script
@@ -12,25 +12,15 @@ installation, in /app0: the executable (eboot.bin), the game libraries
 The executable is SDL_main(): SDL2main (from pkg-config's SDL2
 libraries) has main(), and sets the XDG base directories up in the
 title's download data (/download0), where the config and the savegames
-are. Mesa's shader cache is there too, and is held to 128 MiB.
-
-Doom 3 puts big buffers on the stack (_alloca(), up to 1 MiB at a time)
-and is used to 8 MiB of it, so the game runs in a thread with that much
-rather than on the PS4's main thread. SDL's threads get 4 MiB.
+are.
 
 The SDK's libraries are static. Only the executable links SDL2 and
 OpenAL, with -rdynamic; the game libraries are shared objects, converted
 with orbis-elf2self --main to use the executable's C and C++ libraries.
-Such a shared object gets the executable's symbol for any that it
-exports itself, and the PS4's compiler exports every symbol whatever
--fvisibility says, so the game libraries would share the executable's
-idlib: -fno-visibility-from-dllstorageclass.
 
-The SDK's libunwind is built for bare metal: it only knows the
-executable's .eh_frame, so an exception that unwound through a game
-library's frames (every gameLocal.Error(), which the engine throws and
-catches as an idException) ended in std::terminate(). Each game library
-registers its FDEs with it when it is loaded (sys/ps4/ps4_eh_frame.cpp).
+Doom 3 puts big buffers on the stack (_alloca(), up to 1 MiB at a time)
+and is used to 8 MiB of it: the main thread gets that much
+(sceUserMainThreadStackSize), and SDL's threads 4 MiB.
 
 On a 4K screen (a PS4 Pro, a PS5), the SDK's Mesa makes 3840x2160
 framebuffers, four times the pixels of 1080p; the system upscales 1080p
@@ -48,20 +38,23 @@ The game runs as whichever user the system starts it as. A PS4 title
 has no standard input to read console commands from and cannot start
 programs. There are no server downloads (no libcurl).
 
+This needs an SDK with the main thread's stack size, -fvisibility, and
+unwinding through the game libraries' frames (dl_iterate_phdr()) in
+libunwind (ps4-homebrew-dev/sdk and pacbrew).
+default (ps4-homebrew-dev/sdk and pacbrew).
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01EVpxQiKL3WgSGtknvbYgS7
 ---
- neo/CMakeLists.txt           |  32 +++++++-
- neo/sys/cmake/PS4.cmake      |  38 +++++++++
- neo/sys/linux/main.cpp       | 144 +++++++++++++++++++++++++++++++++++
+ neo/CMakeLists.txt           |  25 +++++++-
+ neo/sys/cmake/PS4.cmake      |  30 ++++++++++
+ neo/sys/linux/main.cpp       | 107 +++++++++++++++++++++++++++++++++++
  neo/sys/posix/posix_main.cpp |   3 +-
- neo/sys/ps4/ps4_eh_frame.cpp |  93 ++++++++++++++++++++++
- 5 files changed, 307 insertions(+), 3 deletions(-)
+ 4 files changed, 162 insertions(+), 3 deletions(-)
  create mode 100644 neo/sys/cmake/PS4.cmake
- create mode 100644 neo/sys/ps4/ps4_eh_frame.cpp
 
 diff --git a/neo/CMakeLists.txt b/neo/CMakeLists.txt
-index 98972d8..52e69d5 100644
+index 98972d8..0b39d4a 100644
 --- a/neo/CMakeLists.txt
 +++ b/neo/CMakeLists.txt
 @@ -194,7 +194,16 @@ if(CMAKE_MAJOR_VERSION LESS 3 OR ( CMAKE_MAJOR_VERSION EQUAL 3 AND CMAKE_MINOR_V
@@ -105,21 +98,7 @@ index 98972d8..52e69d5 100644
  if(CURL_FOUND)
  	set(ID_ENABLE_CURL ON)
  	include_directories(${CURL_INCLUDE_DIR})
-@@ -434,6 +450,13 @@ if(D3_COMPILER_IS_GCC_OR_CLANG)
- 			message(FATAL_ERROR "Compiler does not support -fvisibility")
- 		endif()
- 		add_compile_options(-fvisibility=hidden)
-+		# The PS4's compiler gives symbols the visibility of their DLL storage
-+		# class, which is the default one for those that have none, whatever
-+		# -fvisibility says. The game libraries must not export what the
-+		# executable has too (idlib): they would get the executable's.
-+		if(ORBIS)
-+			add_compile_options(-fno-visibility-from-dllstorageclass)
-+		endif()
- 	endif()
- 
- 	# TODO fix these warnings
-@@ -1454,3 +1477,8 @@ if(D3XP AND NOT HARDLINK_GAME)
+@@ -1454,3 +1470,8 @@ if(D3XP AND NOT HARDLINK_GAME)
  		)
  	endif()
  endif()
@@ -130,10 +109,10 @@ index 98972d8..52e69d5 100644
 +endif()
 diff --git a/neo/sys/cmake/PS4.cmake b/neo/sys/cmake/PS4.cmake
 new file mode 100644
-index 0000000..d7a48c3
+index 0000000..1706282
 --- /dev/null
 +++ b/neo/sys/cmake/PS4.cmake
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,30 @@
 +# The PS4 build, with the ps4-homebrew-dev SDK (https://github.com/ps4-homebrew-dev/sdk).
 +#
 +# SDL2main (in pkg-config's SDL2 libraries) gives the PS4's main(): it sets
@@ -147,8 +126,8 @@ index 0000000..d7a48c3
 +# -rdynamic, and the game libraries (base.so, d3xp.so), which are shared
 +# objects, are converted with orbis-elf2self --main, to use the
 +# executable's. They get the executable's symbol for any that they export
-+# too, so they are built to export what dhewm3 means them to (GetGameAPI())
-+# and no more (-fno-visibility-from-dllstorageclass, in CMakeLists.txt).
++# too, so they export what dhewm3 means them to (GetGameAPI()) and no more,
++# as on other systems (-fvisibility=hidden).
 +#
 +# This builds the programs. The PS4 build script converts them and makes
 +# the package, which is laid out like a dhewm3 installation: the executable
@@ -164,19 +143,11 @@ index 0000000..d7a48c3
 +endif()
 +
 +set_property(TARGET ${DHEWM3BINARY} APPEND_STRING PROPERTY LINK_FLAGS " -rdynamic")
-+
-+# The game libraries register their unwind info with the executable's
-+# libunwind, which only knows its own (sys/ps4/ps4_eh_frame.cpp).
-+foreach(game base d3xp)
-+	if(TARGET ${game})
-+		target_sources(${game} PRIVATE sys/ps4/ps4_eh_frame.cpp)
-+	endif()
-+endforeach()
 diff --git a/neo/sys/linux/main.cpp b/neo/sys/linux/main.cpp
-index 3468d39..12ce170 100644
+index 3468d39..cd5e5a5 100644
 --- a/neo/sys/linux/main.cpp
 +++ b/neo/sys/linux/main.cpp
-@@ -34,11 +34,21 @@ If you have questions concerning this license or the applicable additional terms
+@@ -34,11 +34,20 @@ If you have questions concerning this license or the applicable additional terms
  
  //#include <SDL_main.h> - not needed, dhewm3 doesn't currently use SDL's SDL_main
  
@@ -186,7 +157,6 @@ index 3468d39..12ce170 100644
 +// download data first, where the config and the savegames are.
 +#include <SDL.h>
 +#include <SDL_main.h>
-+#include <pthread.h>
 +#endif
 +
  #include "sys/platform.h"
@@ -198,7 +168,7 @@ index 3468d39..12ce170 100644
  
  #include <locale.h>
  
-@@ -116,6 +126,16 @@ static void SetExecutablePath(char* exePath)
+@@ -116,6 +125,16 @@ static void SetExecutablePath(char* exePath)
  		exePath[0] = '\0';
  	}
  
@@ -215,7 +185,7 @@ index 3468d39..12ce170 100644
  #elif defined(__linux)
  
  	// all the platforms that have /proc/$pid/exe or similar that symlink the
-@@ -193,6 +213,14 @@ bool Sys_GetPath(sysPath_t type, idStr &path) {
+@@ -193,6 +212,14 @@ bool Sys_GetPath(sysPath_t type, idStr &path) {
  
  	switch(type) {
  	case PATH_BASE:
@@ -230,7 +200,7 @@ index 3468d39..12ce170 100644
  		if (stat(BUILD_DATADIR, &st) != -1 && S_ISDIR(st.st_mode)) {
  			path = BUILD_DATADIR;
  			return true;
-@@ -303,6 +331,11 @@ if the command contains spaces, system() is used. Otherwise the more straightfor
+@@ -303,6 +330,11 @@ if the command contains spaces, system() is used. Otherwise the more straightfor
  ==================
  */
  void Sys_DoStartProcess( const char *exeName, bool dofork ) {
@@ -242,19 +212,15 @@ index 3468d39..12ce170 100644
  	bool use_system = false;
  	if ( strchr( exeName, ' ' ) ) {
  		use_system = true;
-@@ -407,7 +440,110 @@ void idSysLocal::OpenURL( const char *url, bool quit ) {
+@@ -407,7 +439,74 @@ void idSysLocal::OpenURL( const char *url, bool quit ) {
  main
  ===============
  */
 +#ifdef __ORBIS__
 +// Doom 3 puts big buffers on the stack (_alloca(), up to ID_MAX_ALLOCA_SIZE),
-+// and is used to 8 MiB of it (as on Linux, and on Windows where the build asks
-+// for it): the game runs in a thread with that much, not on the PS4's main
-+// thread. The threads that SDL makes (the async thread, the sound) get 4 MiB.
-+#define PS4_MAIN_STACK_SIZE (8 * 1024 * 1024)
-+#define PS4_THREAD_STACK_SIZE "4194304"
-+
-+static int Doom3Main(int argc, char **argv);
++// and is used to 8 MiB of it, as on Linux (and on Windows, where the build asks
++// for it). The threads that SDL makes (the async thread, the sound) get 4 MiB.
++unsigned int sceUserMainThreadStackSize = 8 * 1024 * 1024;
 +
 +// Where VideoOut drives a 4K screen (a PS4 Pro, a PS5), Mesa can draw to 4K
 +// framebuffers, four times the pixels of 1080p: slow for Doom 3. At 1080, the
@@ -306,54 +272,22 @@ index 3468d39..12ce170 100644
 +	}
 +	return res;
 +}
-+
-+struct ps4MainArgs_t {
-+	int argc;
-+	char **argv;
-+};
-+
-+static void* PS4_MainThread(void* arg) {
-+	ps4MainArgs_t* args = (ps4MainArgs_t*)arg;
-+	exit( Doom3Main( args->argc, args->argv ) );
-+	return NULL;
-+}
++#endif
 +
  int main(int argc, char **argv) {
-+	ps4MainArgs_t args = { argc, argv };
-+	pthread_attr_t attr;
-+	pthread_t thread;
++#ifdef __ORBIS__
++	SDL_SetHint( SDL_HINT_THREAD_STACK_SIZE, "4194304" );
 +
-+	SDL_SetHint( SDL_HINT_THREAD_STACK_SIZE, PS4_THREAD_STACK_SIZE );
-+
-+	int res = PS4_ReadOutputResolution();
-+	if ( res == 1080 || res == 2160 ) {
-+		setenv( "VIDEOOUT_RESOLUTION", res == 2160 ? "2160" : "1080", 1 );
++	int ps4Res = PS4_ReadOutputResolution();
++	if ( ps4Res == 1080 || ps4Res == 2160 ) {
++		setenv( "VIDEOOUT_RESOLUTION", ps4Res == 2160 ? "2160" : "1080", 1 );
 +	}
-+
-+	// Mesa's shader cache is in the title's download data, with the
-+	// config and the savegames, and may grow to 1 GiB by default.
-+	setenv( "MESA_SHADER_CACHE_MAX_SIZE", "128M", 0 );
-+
-+	if ( pthread_attr_init( &attr ) != 0
-+	  || pthread_attr_setstacksize( &attr, PS4_MAIN_STACK_SIZE ) != 0
-+	  || pthread_create( &thread, &attr, PS4_MainThread, &args ) != 0 ) {
-+		printf( "Couldn't start the game's thread, running on the main thread\n" );
-+		return Doom3Main( argc, argv );
-+	}
-+	pthread_attr_destroy( &attr );
-+	pthread_join( thread, NULL ); // the game's thread exits the process
-+	return 0;
-+}
-+
-+static int Doom3Main(int argc, char **argv) {
-+#else
-+int main(int argc, char **argv) {
 +#endif
 +#ifndef __ORBIS__ // the game runs as whichever user the PS4 starts it as
  	// Prevent running Doom 3 as root
  	// Borrowed from Yamagi Quake II
  	if (getuid() == 0) {
-@@ -417,14 +553,22 @@ int main(int argc, char **argv) {
+@@ -417,14 +516,22 @@ int main(int argc, char **argv) {
  
  		return 1;
  	}
@@ -377,10 +311,10 @@ index 3468d39..12ce170 100644
  	SetExecutablePath(path_exe);
  	if (path_exe[0] == '\0') {
 diff --git a/neo/sys/posix/posix_main.cpp b/neo/sys/posix/posix_main.cpp
-index f31a7b0..4a1e47f 100644
+index bb0232b..f03e29f 100644
 --- a/neo/sys/posix/posix_main.cpp
 +++ b/neo/sys/posix/posix_main.cpp
-@@ -1263,7 +1263,8 @@ char *Sys_ConsoleInput( void ) {
+@@ -1253,7 +1253,8 @@ char *Sys_ConsoleInput( void ) {
  	} else {
  		// disabled on OSX. works fine from a terminal, but launching from Finder is causing trouble
  		// I'm pretty sure it could be re-enabled if needed, and just handling the Finder failure case right (TTimo)
@@ -390,105 +324,6 @@ index f31a7b0..4a1e47f 100644
  		// no terminal support - read only complete lines
  		int				len;
  		fd_set			fdset;
-diff --git a/neo/sys/ps4/ps4_eh_frame.cpp b/neo/sys/ps4/ps4_eh_frame.cpp
-new file mode 100644
-index 0000000..a2d5ca6
---- /dev/null
-+++ b/neo/sys/ps4/ps4_eh_frame.cpp
-@@ -0,0 +1,93 @@
-+/*
-+===========================================================================
-+
-+dhewm3 on the PS4: unwinding through the game libraries' frames.
-+
-+This file is part of the Doom 3 GPL Source Code ("Doom 3 Source Code"),
-+and under the same license: the GNU General Public License, version 3 or
-+(at your option) any later version.
-+
-+===========================================================================
-+*/
-+
-+/*
-+ * Built into the PS4 build's game libraries only (see sys/cmake/PS4.cmake).
-+ *
-+ * The PS4 homebrew SDK's libunwind is built for "bare metal": it knows the
-+ * one .eh_frame section that it is linked with, the executable's, and does
-+ * not look for those of the shared objects that are loaded (there is no
-+ * dl_iterate_phdr()). The game libraries use the executable's libunwind
-+ * (orbis-elf2self --main), so an exception that unwinds through a game
-+ * library's frames found no unwind info for them, and the game called
-+ * std::terminate(): every common->Error() that the game raised, which the
-+ * engine throws and catches as an idException, and the script compiler's
-+ * idCompileError.
-+ *
-+ * libunwind looks up the FDEs that are registered with it, for any address
-+ * that is not in its own section: each game library registers those of its
-+ * .eh_frame (between the linker script's __eh_frame_start and
-+ * __eh_frame_end, which are hidden: this library's, not the executable's)
-+ * when it is loaded, and removes them when it is unloaded.
-+ */
-+
-+#include <stdint.h>
-+#include <string.h>
-+
-+extern "C" {
-+// this library's .eh_frame, from the SDK's linker script (prx.script)
-+extern const char __eh_frame_start[] __attribute__((visibility("hidden")));
-+extern const char __eh_frame_end[] __attribute__((visibility("hidden")));
-+
-+// libunwind's, which is the executable's
-+void __unw_add_dynamic_fde( uintptr_t fde );
-+void __unw_remove_dynamic_fde( uintptr_t fde );
-+}
-+
-+// calls fn for each FDE (not CIE) in this library's .eh_frame
-+static void PS4_ForEachFDE( void (*fn)( uintptr_t ) ) {
-+	const char *p = __eh_frame_start;
-+	const char *end = __eh_frame_end;
-+
-+	while ( p + 4 <= end ) {
-+		const char *entry = p;
-+		const char *id;
-+		uint32_t length32;
-+		uint64_t length;
-+		uint32_t cieId;
-+
-+		memcpy( &length32, p, 4 );
-+		if ( length32 == 0 ) {
-+			break; // terminator
-+		}
-+		if ( length32 == 0xffffffff ) {
-+			// 64-bit DWARF: the length follows
-+			if ( p + 12 > end ) {
-+				break;
-+			}
-+			memcpy( &length, p + 4, 8 );
-+			id = p + 12;
-+		} else {
-+			length = length32;
-+			id = p + 4;
-+		}
-+		if ( length < 4 || length > (uint64_t)( end - id ) ) {
-+			break;
-+		}
-+		p = id + length;
-+
-+		memcpy( &cieId, id, 4 );
-+		if ( cieId != 0 ) {
-+			fn( (uintptr_t)entry );
-+		}
-+	}
-+}
-+
-+__attribute__((constructor))
-+static void PS4_RegisterFrames( void ) {
-+	PS4_ForEachFDE( __unw_add_dynamic_fde );
-+}
-+
-+__attribute__((destructor))
-+static void PS4_DeregisterFrames( void ) {
-+	PS4_ForEachFDE( __unw_remove_dynamic_fde );
-+}
 -- 
 2.43.0
 
