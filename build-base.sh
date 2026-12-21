@@ -14,7 +14,7 @@ PATCHDIR="${SCRIPT_DIR}/patches"
 TITLE="dhewm3"
 TITLE_ID="DHEW00003"
 CONTENT_ID="IV0000-${TITLE_ID}_00-DHEWM30000000000"
-# 0x2 | 0x10000 (7 CPU mode) | 0x800000 (PS4 Pro mode)
+# PS4: 0x2 | 0x10000 (7 CPU mode) | 0x800000 (PS4 Pro mode)
 ATTRIBUTE=8454146
 # The download data, /download0 (MiB): the config, the savegames and Mesa's
 # shader cache
@@ -22,8 +22,27 @@ DOWNLOAD_DATA_SIZE=512
 ASSETDIR="${SCRIPT_DIR}/sce_sys"
 DATADIR="${SCRIPT_DIR}/base"
 
-if [[ -z "$PS4_HOMEBREW_SDK" ]]; then
-    echo "error: PS4_HOMEBREW_SDK is not set"
+# The console: the first argument, ps4 or ps5
+CONSOLE="${1:-ps4}"
+case "${CONSOLE}" in
+    ps4)
+        SDK="${PS4_HOMEBREW_SDK}"
+        SDK_VAR="PS4_HOMEBREW_SDK"
+        TOOLCHAIN="orbis.sh"
+        ;;
+    ps5)
+        SDK="${PS5_HOMEBREW_SDK}"
+        SDK_VAR="PS5_HOMEBREW_SDK"
+        TOOLCHAIN="prospero.sh"
+        ;;
+    *)
+        echo "usage: $0 [ps4|ps5]"
+        exit 1
+        ;;
+esac
+
+if [[ -z "${SDK}" ]]; then
+    echo "error: ${SDK_VAR} is not set"
     exit 1
 fi
 
@@ -46,7 +65,7 @@ for CMD in git wget sha256sum tar gzip grep; do
     fi
 done
 
-source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh" || exit 1
+source "${SDK}/toolchain/${TOOLCHAIN}" || exit 1
 
 if ! "${PKG_CONFIG}" --exists sdl2 openal egl; then
     echo "error: SDL2, OpenAL and Mesa are not installed in the SDK (pacbrew's packages)"
@@ -109,10 +128,15 @@ for MODULE in base.so d3xp.so; do
                   "${APP0}/${MODULE}" || exit 1
 done
 
-# Mesa: EGL, which OpenGL comes from too (SDL loads no libGL), and OpenGL
-# ES, which are zink on RADV's Vulkan
+# Mesa: EGL, OpenGL and OpenGL ES, which are zink on RADV's Vulkan. On the
+# PS4, OpenGL comes from EGL (SDL loads no libGL); on the PS5, SDL loads
+# libGL.
 MESA_VER="$("${PKG_CONFIG}" --modversion egl)" || exit 1
-for MODULE in libEGL.so.1 libGLESv2.so.2 "libgallium-${MESA_VER}.so" libvulkan.so.1; do
+MODULES=(libEGL.so.1 libGLESv2.so.2 "libgallium-${MESA_VER}.so" libvulkan.so.1)
+if [[ "${CONSOLE}" == "ps5" ]]; then
+    MODULES+=(libGL.so.1)
+fi
+for MODULE in "${MODULES[@]}"; do
     "${ELF2SELF}" "${SYSROOT}/usr/lib/${MODULE}" "${APP0}/sce_module/${MODULE}" || exit 1
 done
 
@@ -155,7 +179,8 @@ fi
 mv "${PK4}" "${APP0}/demo/demo00.pk4" || exit 1
 rm -f "${RUN}"
 
-# The package's images and param.sfo, with dhewm3's version (1.5.5: 01.55)
+# The package's images, and its param.sfo (PS4) or param.json (PS5), with
+# dhewm3's version (1.5.5: 01.55 on the PS4, 01.055.000 on the PS5)
 cp "${ASSETDIR}"/*.png "${APP0}/sce_sys/" || exit 1
 VERSION="$(sed -n 's/^#define ENGINE_VERSION[^"]*"dhewm3 \([0-9]*\)\.\([0-9]*\)\.\([0-9]*\).*/\1 \2 \3/p' \
                "${SRCDIR}/neo/framework/Licensee.h")"
@@ -164,19 +189,43 @@ if [[ -z "${VERSION}" ]]; then
     exit 1
 fi
 read -r MAJOR MINOR PATCH <<< "${VERSION}"
-VERSION="$(printf '%02d.%d%d' "${MAJOR}" "${MINOR}" "${PATCH}")"
-"${MKSFO}" -i APP_TYPE=1 \
-           -i ATTRIBUTE="${ATTRIBUTE}" \
-           -i SYSTEM_VER=0 \
-           -i DOWNLOAD_DATA_SIZE="${DOWNLOAD_DATA_SIZE}" \
-           -s4 CATEGORY=gd \
-           -s128 TITLE="${TITLE}" \
-           -s12 TITLE_ID="${TITLE_ID}" \
-           -s48 CONTENT_ID="${CONTENT_ID}" \
-           -s8 APP_VER="${VERSION}" \
-           -s8 VERSION="${VERSION}" \
-           "${APP0}/sce_sys/param.sfo" || exit 1
 
 cd "${APP0}" || exit 1
-"${MKGP4}" -c "${CONTENT_ID}" -o dhewm3.gp4 . || exit 1
-"${MKPKG}" -o "${SCRIPT_DIR}" dhewm3.gp4 || exit 1
+if [[ "${CONSOLE}" == "ps4" ]]; then
+    VERSION="$(printf '%02d.%d%d' "${MAJOR}" "${MINOR}" "${PATCH}")"
+    "${MKSFO}" -i APP_TYPE=1 \
+               -i ATTRIBUTE="${ATTRIBUTE}" \
+               -i SYSTEM_VER=0 \
+               -i DOWNLOAD_DATA_SIZE="${DOWNLOAD_DATA_SIZE}" \
+               -s4 CATEGORY=gd \
+               -s128 TITLE="${TITLE}" \
+               -s12 TITLE_ID="${TITLE_ID}" \
+               -s48 CONTENT_ID="${CONTENT_ID}" \
+               -s8 APP_VER="${VERSION}" \
+               -s8 VERSION="${VERSION}" \
+               "${APP0}/sce_sys/param.sfo" || exit 1
+    "${MKGP4}" -c "${CONTENT_ID}" -o dhewm3.gp4 . || exit 1
+    "${MKPKG}" -o "${SCRIPT_DIR}/dhewm3-ps4.pkg" dhewm3.gp4 || exit 1
+else
+    VERSION="$(printf '%02d.%d%d%d.000' "${MAJOR}" 0 "${MINOR}" "${PATCH}")"
+    cat > "${APP0}/sce_sys/param.json" <<EOF || exit 1
+{
+  "applicationCategoryType": 0,
+  "applicationDrmType": "standard",
+  "contentId": "${CONTENT_ID}",
+  "contentVersion": "${VERSION}",
+  "downloadDataSize": ${DOWNLOAD_DATA_SIZE},
+  "localizedParameters": {
+    "defaultLanguage": "en-US",
+    "en-US": {
+      "titleName": "${TITLE}"
+    }
+  },
+  "masterVersion": "01.00",
+  "requiredSystemSoftwareVersion": "0x0100000000000000",
+  "titleId": "${TITLE_ID}"
+}
+EOF
+    "${MKGP5}" -c "${CONTENT_ID}" -o dhewm3.gp5 . || exit 1
+    "${MKPKG}" -o "${SCRIPT_DIR}/dhewm3-ps5.pkg" dhewm3.gp5 || exit 1
+fi
