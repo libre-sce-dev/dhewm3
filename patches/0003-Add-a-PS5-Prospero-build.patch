@@ -1,0 +1,364 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
+Date: Sun, 20 Dec 2026 23:08:25 +0100
+Subject: [PATCH] Add a PS5 (Prospero) build
+
+The PS4's build (ORBIS, __ORBIS__) makes the PS5's too, with LibreSCE's
+PS5 homebrew SDK (PROSPERO, __PROSPERO__): sys/cmake/PS4.cmake is
+sys/cmake/SCE.cmake, and what both consoles share is under __SCE__.
+
+On the PS5, SDL2main sets no XDG base directories: main() sets them up
+in the title's download data (/download0, which the package asks for
+with downloadDataSize in its param.json), where the config, the
+savegames and Mesa's shader cache are, as on the PS4. The user's home
+folder, SDL's preferences folder, is not in a package's sandbox: it is
+used only where there is no download data.
+
+The game data is in /app0 when it holds eboot.bin: on the PS5, SDL's
+base path is /data/ when argv[0] has no folder, which a package's has
+not.
+
+The PS5's SDK has no libSceAppContent, so there is no add-on content
+on the PS5 (sys/ps4/ps4_addcont.cpp is the PS4's only).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ neo/CMakeLists.txt           | 30 ++++++------
+ neo/sys/cmake/PS4.cmake      | 34 -------------
+ neo/sys/cmake/SCE.cmake      | 39 +++++++++++++++
+ neo/sys/linux/main.cpp       | 95 +++++++++++++++++++++++++++---------
+ neo/sys/posix/posix_main.cpp |  4 +-
+ 5 files changed, 129 insertions(+), 73 deletions(-)
+ delete mode 100644 neo/sys/cmake/PS4.cmake
+ create mode 100644 neo/sys/cmake/SCE.cmake
+
+diff --git a/neo/CMakeLists.txt b/neo/CMakeLists.txt
+index 0b39d4a..7507f9f 100644
+--- a/neo/CMakeLists.txt
++++ b/neo/CMakeLists.txt
+@@ -194,13 +194,13 @@ if(CMAKE_MAJOR_VERSION LESS 3 OR ( CMAKE_MAJOR_VERSION EQUAL 3 AND CMAKE_MINOR_V
+ endif()
+ 
+ # libs
+-if(ORBIS)
+-	# The PS4 homebrew SDK's libraries are static: pkg-config gives what
+-	# they depend on (see sys/cmake/PS4.cmake)
++if(ORBIS OR PROSPERO)
++	# The libraries of the PS4's and PS5's homebrew SDKs are static:
++	# pkg-config gives what they depend on (see sys/cmake/SCE.cmake)
+ 	find_package(PkgConfig REQUIRED)
+-	pkg_check_modules(PS4_OPENAL REQUIRED IMPORTED_TARGET openal)
+-	set(OPENAL_INCLUDE_DIR ${PS4_OPENAL_INCLUDE_DIRS})
+-	set(OPENAL_LIBRARY PkgConfig::PS4_OPENAL)
++	pkg_check_modules(SCE_OPENAL REQUIRED IMPORTED_TARGET openal)
++	set(OPENAL_INCLUDE_DIR ${SCE_OPENAL_INCLUDE_DIRS})
++	set(OPENAL_LIBRARY PkgConfig::SCE_OPENAL)
+ else()
+ 	find_package(OpenAL REQUIRED)
+ endif()
+@@ -218,11 +218,11 @@ if (SDL3)
+ 	# TODO: include dirs?
+ 	set(SDLx_LIBRARY SDL3::SDL3)
+ 	add_definitions(-DD3_SDL3=1)
+-elseif (SDL2 AND ORBIS)
+-	# On the PS4, SDL2main (in pkg-config's SDL2 libraries) has main()
+-	pkg_check_modules(PS4_SDL2 REQUIRED IMPORTED_TARGET sdl2)
+-	include_directories(${PS4_SDL2_INCLUDE_DIRS})
+-	set(SDLx_LIBRARY PkgConfig::PS4_SDL2)
++elseif (SDL2 AND (ORBIS OR PROSPERO))
++	# On the PS4 and PS5, SDL2main (in pkg-config's SDL2 libraries) has main()
++	pkg_check_modules(SCE_SDL2 REQUIRED IMPORTED_TARGET sdl2)
++	include_directories(${SCE_SDL2_INCLUDE_DIRS})
++	set(SDLx_LIBRARY PkgConfig::SCE_SDL2)
+ elseif (SDL2)
+ 	# skip SDL2main
+ 	if(APPLE OR WIN32)
+@@ -275,7 +275,7 @@ if(DEFINED ENV{MSYSTEM})
+ 	set(CURL_NO_CURL_CMAKE ON)
+ endif()
+ 
+-if(NOT ORBIS) # on the PS4, no server downloads
++if(NOT ORBIS AND NOT PROSPERO) # on the PS4 and PS5, no server downloads
+ 	find_package(CURL QUIET)
+ endif()
+ if(CURL_FOUND)
+@@ -1471,7 +1471,7 @@ if(D3XP AND NOT HARDLINK_GAME)
+ 	endif()
+ endif()
+ 
+-# The PS4 build
+-if(ORBIS)
+-	include(PS4)
++# The PS4 and PS5 builds
++if(ORBIS OR PROSPERO)
++	include(SCE)
+ endif()
+diff --git a/neo/sys/cmake/PS4.cmake b/neo/sys/cmake/PS4.cmake
+deleted file mode 100644
+index 60dfe53..0000000
+--- a/neo/sys/cmake/PS4.cmake
++++ /dev/null
+@@ -1,34 +0,0 @@
+-# The PS4 build, with the ps4-homebrew-dev SDK (https://github.com/ps4-homebrew-dev/sdk).
+-#
+-# SDL2main (in pkg-config's SDL2 libraries) gives the PS4's main(): it sets
+-# the XDG base directories up in the title's download data (/download0),
+-# where the config and the savegames are, and goes back to the home screen
+-# when the game exits. dhewm3's main() is SDL_main() there
+-# (sys/linux/main.cpp).
+-#
+-# The SDK's libraries are static, and the executable is the only one to
+-# link SDL2, OpenAL and the C library's static part: it is linked with
+-# -rdynamic, and the game libraries (base.so, d3xp.so), which are shared
+-# objects, are converted with orbis-elf2self --main, to use the
+-# executable's. They get the executable's symbol for any that they export
+-# too, so they export what dhewm3 means them to (GetGameAPI()) and no more,
+-# as on other systems (-fvisibility=hidden).
+-#
+-# This builds the programs. The PS4 build script converts them and makes
+-# the package, which is laid out like a dhewm3 installation: the executable
+-# (eboot.bin) with the game libraries next to it, and the game data in
+-# base/ and demo/.
+-
+-if(DEDICATED)
+-	message(FATAL_ERROR "The dedicated server is of no use in a PS4 package: set DEDICATED to OFF")
+-endif()
+-
+-if(HARDLINK_GAME)
+-	message(FATAL_ERROR "The PS4 build has the game libraries next to the executable: set HARDLINK_GAME to OFF")
+-endif()
+-
+-set_property(TARGET ${DHEWM3BINARY} APPEND_STRING PROPERTY LINK_FLAGS " -rdynamic")
+-
+-# The game data in the title's add-on content (sys/ps4/ps4_addcont.cpp),
+-# with libSceAppContent, which SDL2 links too.
+-target_sources(${DHEWM3BINARY} PRIVATE sys/ps4/ps4_addcont.cpp)
+diff --git a/neo/sys/cmake/SCE.cmake b/neo/sys/cmake/SCE.cmake
+new file mode 100644
+index 0000000..8ba3f9f
+--- /dev/null
++++ b/neo/sys/cmake/SCE.cmake
+@@ -0,0 +1,39 @@
++# The PS4 and PS5 builds, with the homebrew SDKs of LibreSCE
++# (https://github.com/libre-sce-dev/sdk) and the libraries of its pacbrew.
++#
++# SDL2main (in pkg-config's SDL2 libraries) gives the program's main(), and
++# goes back to the home screen when the game exits. On the PS4 it sets the
++# XDG base directories up in the title's download data (/download0), where
++# the config and the savegames are; on the PS5, dhewm3 sets them up in SDL's
++# preferences folder, the user's. dhewm3's main() is SDL_main() there
++# (sys/linux/main.cpp).
++#
++# The SDKs' libraries are static, and the executable is the only one to
++# link SDL2, OpenAL and the C library's static part: it is linked with
++# -rdynamic, and the game libraries (base.so, d3xp.so), which are shared
++# objects, are converted with elf2self --main, to use the executable's.
++# They get the executable's symbol for any that they export too, so they
++# export what dhewm3 means them to (GetGameAPI()) and no more, as on other
++# systems (-fvisibility=hidden).
++#
++# This builds the programs. The build script converts them and makes the
++# package, which is laid out like a dhewm3 installation: the executable
++# (eboot.bin) with the game libraries next to it, and the game data in
++# base/ and demo/.
++
++if(DEDICATED)
++	message(FATAL_ERROR "The dedicated server is of no use in a PS4 or PS5 package: set DEDICATED to OFF")
++endif()
++
++if(HARDLINK_GAME)
++	message(FATAL_ERROR "The PS4 and PS5 builds have the game libraries next to the executable: set HARDLINK_GAME to OFF")
++endif()
++
++set_property(TARGET ${DHEWM3BINARY} APPEND_STRING PROPERTY LINK_FLAGS " -rdynamic")
++
++# The game data in the title's add-on content (sys/ps4/ps4_addcont.cpp),
++# with libSceAppContent, which SDL2 links too. The PS5's SDK has no
++# libSceAppContent.
++if(ORBIS)
++	target_sources(${DHEWM3BINARY} PRIVATE sys/ps4/ps4_addcont.cpp)
++endif()
+diff --git a/neo/sys/linux/main.cpp b/neo/sys/linux/main.cpp
+index 9033df3..e801ffc 100644
+--- a/neo/sys/linux/main.cpp
++++ b/neo/sys/linux/main.cpp
+@@ -34,10 +34,11 @@ If you have questions concerning this license or the applicable additional terms
+ 
+ //#include <SDL_main.h> - not needed, dhewm3 doesn't currently use SDL's SDL_main
+ 
+-#ifdef __ORBIS__
+-// On the PS4, SDL2main has the program's main(), and the one below is
+-// SDL_main(): SDL2main sets the XDG base directories up in the title's
+-// download data first, where the config and the savegames are.
++#ifdef __SCE__
++// On the PS4 and PS5, SDL2main has the program's main(), and the one below
++// is SDL_main(). On the PS4, SDL2main sets the XDG base directories up in
++// the title's download data first, where the config and the savegames are;
++// on the PS5, main() sets them up (SCE_SetXdgDirs()).
+ #include <SDL.h>
+ #include <SDL_main.h>
+ #endif
+@@ -125,15 +126,20 @@ static void SetExecutablePath(char* exePath)
+ 		exePath[0] = '\0';
+ 	}
+ 
+-#elif defined(__ORBIS__)
++#elif defined(__SCE__)
+ 
+-	// On the PS4, the kernel's path of the executable need not be
+-	// one that the game sees. SDL knows the folder: a package's
+-	// /app0/, or the one an ELF was started from. Only the folder
+-	// is used, whatever the executable's name is.
+-	char *basePath = SDL_GetBasePath();
+-	snprintf(exePath, PATH_MAX, "%seboot.bin", basePath ? basePath : "/app0/");
+-	SDL_free(basePath);
++	// On the PS4 and PS5, the kernel's path of the executable need not be
++	// one that the game sees. A package's is /app0/eboot.bin; else SDL
++	// knows the folder that an ELF was started from (on the PS5, SDL says
++	// /data/ when argv[0] has no folder, which a package's has not). Only
++	// the folder is used, whatever the executable's name is.
++	if (access("/app0/eboot.bin", F_OK) == 0) {
++		snprintf(exePath, PATH_MAX, "/app0/eboot.bin");
++	} else {
++		char *basePath = SDL_GetBasePath();
++		snprintf(exePath, PATH_MAX, "%seboot.bin", basePath ? basePath : "/app0/");
++		SDL_free(basePath);
++	}
+ 
+ #elif defined(__linux)
+ 
+@@ -212,7 +218,7 @@ bool Sys_GetPath(sysPath_t type, idStr &path) {
+ 
+ 	switch(type) {
+ 	case PATH_BASE:
+-#ifdef __ORBIS__
++#ifdef __SCE__
+ 		// The game data is in the package, next to the executable
+ 		// (and in the add-on content, see Sys_GetAddcontDir()).
+ 		if (Sys_GetPath(PATH_EXE, path)) {
+@@ -331,9 +337,9 @@ if the command contains spaces, system() is used. Otherwise the more straightfor
+ ==================
+ */
+ void Sys_DoStartProcess( const char *exeName, bool dofork ) {
+-#ifdef __ORBIS__
+-	// a PS4 title cannot start programs
+-	printf( "can't start %s on the PS4\n", exeName );
++#ifdef __SCE__
++	// a PS4 or PS5 title cannot start programs
++	printf( "can't start %s on the PS4 or PS5\n", exeName );
+ 	return;
+ #endif
+ 	bool use_system = false;
+@@ -440,7 +446,7 @@ void idSysLocal::OpenURL( const char *url, bool quit ) {
+ main
+ ===============
+ */
+-#ifdef __ORBIS__
++#ifdef __SCE__
+ // Doom 3 puts big buffers on the stack (_alloca(), up to ID_MAX_ALLOCA_SIZE),
+ // and is used to 8 MiB of it, as on Linux (and on Windows, where the build asks
+ // for it). The threads that SDL makes (the async thread, the sound) get 4 MiB.
+@@ -453,7 +459,7 @@ unsigned int sceUserMainThreadStackSize = 8 * 1024 * 1024;
+ // game reads its config: r_ps4OutputResolution is looked for here, in the saved
+ // configs, the newest first. 1080 unless it says 2160 (or 0, Mesa's choice).
+ idCVar r_ps4OutputResolution( "r_ps4OutputResolution", "1080", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER,
+-	"PS4: resolution of the framebuffers, 1080 or 2160 (on a 4K screen only), 0 for Mesa's choice; needs a restart of the game" );
++	"PS4 and PS5: resolution of the framebuffers, 1080 or 2160 (on a 4K screen only), 0 for Mesa's choice; needs a restart of the game" );
+ 
+ static int PS4_ReadOutputResolution( void ) {
+ 	static const char *games[] = { BASE_GAMEDIR, "d3xp", "demo" };
+@@ -496,18 +502,63 @@ static int PS4_ReadOutputResolution( void ) {
+ 	}
+ 	return res;
+ }
++
++#ifdef __PROSPERO__
++// On the PS5, SDL2main sets no XDG base directories: they are set up in the
++// title's download data (/download0, which the package asks for with
++// downloadDataSize in its param.json), as SDL2main does on the PS4. The
++// user's home folder, SDL's preferences folder, is not in the sandbox of a
++// package: what is written there is lost when the game exits. It is used
++// only where there is no download data (an ELF that is not in a package).
++// dhewm3's config and savegames are in XDG_DATA_HOME, Mesa's shader cache in
++// XDG_CACHE_HOME.
++static void SCE_SetXdgDirs( void ) {
++	static const char *vars[][2] = {
++		{ "XDG_CACHE_HOME", ".cache" },
++		{ "XDG_CONFIG_HOME", ".config" },
++		{ "XDG_DATA_HOME", ".data" },
++		{ "XDG_STATE_HOME", ".state" },
++	};
++	struct stat st;
++	char *dir;
++
++	if ( stat( "/download0", &st ) == 0 && S_ISDIR( st.st_mode ) ) {
++		dir = SDL_strdup( "/download0/" );
++	} else {
++		dir = SDL_GetPrefPath( NULL, "dhewm3" );
++	}
++	if ( dir == NULL ) {
++		printf( "no folder for the config and the savegames: %s\n", SDL_GetError() );
++		return;
++	}
++	for ( size_t i = 0; i < sizeof( vars ) / sizeof( vars[0] ); i++ ) {
++		char path[PATH_MAX];
++
++		if ( getenv( vars[i][0] ) != NULL ) {
++			continue;
++		}
++		snprintf( path, sizeof( path ), "%s%s", dir, vars[i][1] );
++		mkdir( path, 0755 );
++		setenv( vars[i][0], path, 0 );
++	}
++	SDL_free( dir );
++}
++#endif
+ #endif
+ 
+ int main(int argc, char **argv) {
+-#ifdef __ORBIS__
++#ifdef __SCE__
+ 	SDL_SetHint( SDL_HINT_THREAD_STACK_SIZE, "4194304" );
++#ifdef __PROSPERO__
++	SCE_SetXdgDirs();
++#endif
+ 
+ 	int ps4Res = PS4_ReadOutputResolution();
+ 	if ( ps4Res == 1080 || ps4Res == 2160 ) {
+ 		setenv( "VIDEOOUT_RESOLUTION", ps4Res == 2160 ? "2160" : "1080", 1 );
+ 	}
+ #endif
+-#ifndef __ORBIS__ // the game runs as whichever user the PS4 starts it as
++#ifndef __SCE__ // the game runs as whichever user the PS4 or PS5 starts it as
+ 	// Prevent running Doom 3 as root
+ 	// Borrowed from Yamagi Quake II
+ 	if (getuid() == 0) {
+@@ -520,8 +571,8 @@ int main(int argc, char **argv) {
+ #endif
+ 	// fallback path to the binary for systems without /proc
+ 	// while not 100% reliable, its good enough
+-#ifdef __ORBIS__
+-	// (not on the PS4: realpath() of a relative path calls getcwd(), whose
++#ifdef __SCE__
++	// (not on the PS4 and PS5: realpath() of a relative path calls getcwd(), whose
+ 	// syscall the PS5's kernel, which runs PS4 titles too, does not have: the
+ 	// process dies with SIGSYS. SetExecutablePath() asks SDL instead.)
+ 	path_argv[0] = 0;
+diff --git a/neo/sys/posix/posix_main.cpp b/neo/sys/posix/posix_main.cpp
+index f03e29f..d76f052 100644
+--- a/neo/sys/posix/posix_main.cpp
++++ b/neo/sys/posix/posix_main.cpp
+@@ -1253,8 +1253,8 @@ char *Sys_ConsoleInput( void ) {
+ 	} else {
+ 		// disabled on OSX. works fine from a terminal, but launching from Finder is causing trouble
+ 		// I'm pretty sure it could be re-enabled if needed, and just handling the Finder failure case right (TTimo)
+-		// (and on the PS4, where a title has no standard input to read from)
+-#if !defined(MACOS_X) && !defined(__ORBIS__)
++		// (and on the PS4 and PS5, where a title has no standard input to read from)
++#if !defined(MACOS_X) && !defined(__SCE__)
+ 		// no terminal support - read only complete lines
+ 		int				len;
+ 		fd_set			fdset;
+-- 
+2.43.0
+
