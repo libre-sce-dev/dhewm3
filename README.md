@@ -19,6 +19,10 @@ is added to dhewm3's `CMakeLists.txt`, and `sce_main.cpp`, which starts the game
 The config and the savegames are in the title's download data,
 `/download0/.data/dhewm3/` in the game's sandbox.
 
-On the PS4, the full game and Resurrection of Evil can be installed as add-on
-content (`build-fullgame.sh` and `build-d3xp.sh`, from your own game files).
-There is no add-on content on the PS5.
+The full game and Resurrection of Evil can be installed as add-on content, made
+from your own game files in `base/` and `d3xp/`:
+```
+./build-fullgame.sh ps4
+./build-d3xp.sh ps4
+```
+Use `ps5` for the PS5.

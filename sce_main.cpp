@@ -29,8 +29,6 @@ dhewm3_getuid(void) {
 }
 
 
-#ifdef __ORBIS__
-
 #define SCE_SYSMODULE_APP_CONTENT 0x00b4
 
 typedef struct {
@@ -66,35 +64,39 @@ static int
 add_addcont(int argc, const char **argv) {
   static const char *cvars[] = {"fs_cdpath", "fs_devpath"};
   static mount_point_t dirs[2];
-  addcont_info_t list[2];
+  addcont_info_t list[64];
   unsigned char init[32] = {0};
   unsigned char boot[40] = {0};
   unsigned int count = 0;
+  int mounted = 0;
   int err;
 
+#ifdef __ORBIS__
   sceSysmoduleLoadModule(SCE_SYSMODULE_APP_CONTENT);
+#endif
   sceAppContentInitialize(init, boot);
 
-  if((err=sceAppContentGetAddcontInfoList(0, list, 2, &count)) < 0) {
+  if((err=sceAppContentGetAddcontInfoList(0, list, 64, &count)) < 0) {
     printf("Couldn't list the add-on content: 0x%08x\n", err);
     return argc;
   }
 
-  for(unsigned int i=0; i<count && i<2; i++) {
-    if((err=sceAppContentAddcontMount(0, &list[i].label, &dirs[i])) < 0) {
+  /* The list may have content that is not installed, which does not mount */
+  for(unsigned int i=0; i<count && i<64 && mounted<2; i++) {
+    if((err=sceAppContentAddcontMount(0, &list[i].label,
+                                      &dirs[mounted])) < 0) {
       printf("Couldn't mount add-on content %.17s: 0x%08x\n",
              list[i].label.data, err);
       continue;
     }
     argv[argc++] = "+set";
-    argv[argc++] = cvars[i];
-    argv[argc++] = dirs[i].data;
+    argv[argc++] = cvars[mounted];
+    argv[argc++] = dirs[mounted].data;
+    mounted++;
   }
 
   return argc;
 }
-
-#endif
 
 
 int
@@ -112,9 +114,7 @@ SDL_main(int argc, char **argv) {
   }
   memcpy(args, argv, argc * sizeof(char *));
 
-#ifdef __ORBIS__
   argc = add_addcont(argc, args);
-#endif
 
   return dhewm3_main(argc, (char **)args);
 }
