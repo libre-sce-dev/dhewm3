@@ -29,8 +29,6 @@ dhewm3_getuid(void) {
 }
 
 
-#define SCE_SYSMODULE_APP_CONTENT 0x00b4
-
 typedef struct {
   char data[17];
   char padding[3];
@@ -46,7 +44,6 @@ typedef struct {
 } mount_point_t;
 
 extern "C" {
-int sceSysmoduleLoadModule(unsigned short id);
 int sceAppContentInitialize(const void *init, void *boot);
 int sceAppContentGetAddcontInfoList(unsigned int service, addcont_info_t *list,
                                     unsigned int size, unsigned int *count);
@@ -71,9 +68,6 @@ add_addcont(int argc, const char **argv) {
   int mounted = 0;
   int err;
 
-#ifdef __ORBIS__
-  sceSysmoduleLoadModule(SCE_SYSMODULE_APP_CONTENT);
-#endif
   sceAppContentInitialize(init, boot);
 
   if((err=sceAppContentGetAddcontInfoList(0, list, 64, &count)) < 0) {
