@@ -12,12 +12,12 @@ SCRIPT_DIR="$(dirname "${SCRIPT_PATH}")"
 GP4="${SCRIPT_DIR}/${NAME}.gp4"
 SFO="${SCRIPT_DIR}/sce_sys/${NAME}.sfo"
 
-if [[ -z "$PS4_HOMEBREW_SDK" ]]; then
-    echo "error: PS4_HOMEBREW_SDK is not set"
+if [[ -z "$LIBRE_SCE_SDK" ]]; then
+    echo "error: LIBRE_SCE_SDK is not set"
     exit 1
 fi
 
-source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh" || exit 1
+source "${LIBRE_SCE_SDK}/toolchain/orbis.sh" || exit 1
 
 if [[ ! -f "${GP4}" ]]; then
     echo "error: ${GP4} not found"
@@ -40,13 +40,13 @@ trap 'rm -f -- "$SFO"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
-"${MKSFO}" -i ATTRIBUTE=0 \
-           -s4 CATEGORY=ac \
-           -s48 CONTENT_ID="${CONTENT_ID}" \
-           -s4 FORMAT=obs \
-           -s128 TITLE="${TITLE}" \
-           -s12 TITLE_ID="${TITLE_ID}" \
-           -s8 VERSION=01.00 \
-           "${SFO}" || exit 1
+"${MKPARAM}" -i ATTRIBUTE=0 \
+             -s4 CATEGORY=ac \
+             -s48 CONTENT_ID="${CONTENT_ID}" \
+             -s4 FORMAT=obs \
+             -s128 TITLE="${TITLE}" \
+             -s12 TITLE_ID="${TITLE_ID}" \
+             -s8 VERSION=01.00 \
+             "${SFO}" || exit 1
 
 "${MKPKG}" -o "${SCRIPT_DIR}" "${GP4}" || exit 1

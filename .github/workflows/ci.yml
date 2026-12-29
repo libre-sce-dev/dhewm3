@@ -19,8 +19,8 @@ jobs:
     steps:
       - name: Install toolchain
         run: |
-          wget https://github.com/libre-sce-dev/pacbrew/releases/latest/download/${{ matrix.console }}-homebrew-dev.tar.gz
-          sudo tar xf ${{ matrix.console }}-homebrew-dev.tar.gz -C /
+          wget https://github.com/libre-sce-dev/pacbrew/releases/latest/download/${{ matrix.console }}-dev.tar.gz
+          sudo tar xf ${{ matrix.console }}-dev.tar.gz -C /
 
       - name: Checkout Homebrew
         uses: actions/checkout@v4
@@ -32,15 +32,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-21 lld-21 llvm-21 pkg-config
 
-      # Fetches dhewm3, applies the patches, downloads the Doom 3 demo data
-      # and builds the pkg (with the demo's data) next to the script.
+      # Fetches dhewm3, downloads the Doom 3 demo data and builds the pkg
+      # (with the demo's data) next to the script.
       # The full game and Resurrection of Evil (build-fullgame.sh,
       # build-d3xp.sh) need the user's own game files, so they are not built.
       - name: Build Homebrew
         run: ./build-base.sh ${{ matrix.console }}
         env:
-          PS4_HOMEBREW_SDK: /opt/ps4-homebrew-sdk
-          PS5_HOMEBREW_SDK: /opt/ps5-homebrew-sdk
+          LIBRE_SCE_SDK: /opt/libre-sce-sdk
 
       - name: Upload Homebrew
         uses: actions/upload-artifact@v4

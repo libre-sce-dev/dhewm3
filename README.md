@@ -2,14 +2,18 @@
 Port of [dhewm3](https://github.com/dhewm/dhewm3) for jailbroken PS4s and PS5s.
 
 ## Building
-With the [LibreSCE](https://github.com/libre-sce-dev/pacbrew) homebrew SDK of
-the console and its SDL2, OpenAL and Mesa packages installed:
+With the LibreSCE SDK and its libraries installed, which are in the
+[releases of pacbrew](https://github.com/libre-sce-dev/pacbrew/releases):
 ```
-PS4_HOMEBREW_SDK=/opt/ps4-homebrew-sdk ./build-base.sh ps4
-PS5_HOMEBREW_SDK=/opt/ps5-homebrew-sdk ./build-base.sh ps5
+export LIBRE_SCE_SDK=/opt/libre-sce-sdk
+./build-base.sh ps4
+./build-base.sh ps5
 ```
-This fetches dhewm3, applies the patches, downloads the Doom 3 demo's game
-data, and makes `dhewm3-ps4.pkg` or `dhewm3-ps5.pkg`.
+This fetches dhewm3, downloads the Doom 3 demo's game data, and makes
+`dhewm3-ps4.pkg` or `dhewm3-ps5.pkg`.
+
+dhewm3 is built without changes. What the consoles need is in `sce.cmake`, which
+is added to dhewm3's `CMakeLists.txt`, and `sce_main.cpp`, which starts the game.
 
 ## Game data
 The config and the savegames are in the title's download data,

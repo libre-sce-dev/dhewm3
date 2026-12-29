@@ -9,7 +9,6 @@ DEMO_SHA256="b42260fd08feb13c2f035a3746f8c1e3472151f0f781b8a2d1da231dae818083"
 
 SCRIPT_PATH="$(realpath "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(dirname "${SCRIPT_PATH}")"
-PATCHDIR="${SCRIPT_DIR}/patches"
 
 TITLE="dhewm3"
 TITLE_ID="DHEW00003"
@@ -26,13 +25,9 @@ DATADIR="${SCRIPT_DIR}/base"
 CONSOLE="${1:-ps4}"
 case "${CONSOLE}" in
     ps4)
-        SDK="${PS4_HOMEBREW_SDK}"
-        SDK_VAR="PS4_HOMEBREW_SDK"
         TOOLCHAIN="orbis.sh"
         ;;
     ps5)
-        SDK="${PS5_HOMEBREW_SDK}"
-        SDK_VAR="PS5_HOMEBREW_SDK"
         TOOLCHAIN="prospero.sh"
         ;;
     *)
@@ -41,13 +36,8 @@ case "${CONSOLE}" in
         ;;
 esac
 
-if [[ -z "${SDK}" ]]; then
-    echo "error: ${SDK_VAR} is not set"
-    exit 1
-fi
-
-if ! compgen -G "${PATCHDIR}/*.patch" >/dev/null; then
-    echo "error: no patches in ${PATCHDIR}"
+if [[ -z "${LIBRE_SCE_SDK}" ]]; then
+    echo "error: LIBRE_SCE_SDK is not set"
     exit 1
 fi
 
@@ -65,7 +55,7 @@ for CMD in git wget sha256sum tar gzip grep; do
     fi
 done
 
-source "${SDK}/toolchain/${TOOLCHAIN}" || exit 1
+source "${LIBRE_SCE_SDK}/toolchain/${TOOLCHAIN}" || exit 1
 
 if ! "${PKG_CONFIG}" --exists sdl2 openal egl; then
     echo "error: SDL2, OpenAL and Mesa are not installed in the SDK (pacbrew's packages)"
@@ -99,13 +89,10 @@ fetch() {
 fetch "${SRCDIR}" "${URL}" "${VER}" || exit 1
 cd "${SRCDIR}" || exit 1
 
-for P in "${PATCHDIR}"/*.patch; do
-    git apply "${P}" || exit 1
-done
-
 "${CMAKE}" -S "${SRCDIR}/neo" -B "${BUILDDIR}" \
            -DCMAKE_BUILD_TYPE=Release \
            -DCMAKE_VERBOSE_MAKEFILE=OFF \
+           -DCMAKE_PROJECT_INCLUDE="${SCRIPT_DIR}/sce.cmake" \
            -DSDL2=ON \
            -DSDL3=OFF \
            -DIMGUI=ON \
@@ -116,28 +103,24 @@ done
 
 "${CMAKE}" --build "${BUILDDIR}" -j "${NPROC}" || exit 1
 
-# The package is laid out like a dhewm3 installation, in /app0: the
-# executable (eboot.bin) with the game libraries next to it, which are
-# converted to use its C and C++ libraries (--main), and the game data.
-mkdir -p "${APP0}/base" "${APP0}/d3xp" "${APP0}/demo" "${APP0}/sce_module" \
-         "${APP0}/sce_sys" || exit 1
+# The executable, and the game libraries and the game data in dhewm3/. The game
+# libraries are converted to use the C and C++ libraries of the executable
+# (--main).
+DATA="${APP0}/dhewm3"
+mkdir -p "${DATA}/base" "${DATA}/d3xp" "${DATA}/demo" \
+         "${APP0}/sce_module" "${APP0}/sce_sys" || exit 1
 
 "${ELF2SELF}" "${BUILDDIR}/dhewm3" "${APP0}/eboot.bin" || exit 1
 for MODULE in base.so d3xp.so; do
     "${ELF2SELF}" --main "${BUILDDIR}/dhewm3" "${BUILDDIR}/${MODULE}" \
-                  "${APP0}/${MODULE}" || exit 1
+                  "${DATA}/${MODULE}" || exit 1
 done
 
-# Mesa: EGL, OpenGL and OpenGL ES, which are zink on RADV's Vulkan. On the
-# PS4, OpenGL comes from EGL (SDL loads no libGL); on the PS5, SDL loads
-# libGL.
+# Mesa: OpenGL, which is zink on RADV's Vulkan
 MESA_VER="$("${PKG_CONFIG}" --modversion egl)" || exit 1
-MODULES=(libEGL.so.1 libGLESv2.so.2 "libgallium-${MESA_VER}.so" libvulkan.so.1)
-if [[ "${CONSOLE}" == "ps5" ]]; then
-    MODULES+=(libGL.so.1)
-fi
+MODULES=(libEGL.so.1 libGL.so.1 "libgallium-${MESA_VER}.so" libvulkan.so.1)
 for MODULE in "${MODULES[@]}"; do
-    "${ELF2SELF}" "${SYSROOT}/usr/lib/${MODULE}" "${APP0}/sce_module/${MODULE}" || exit 1
+    "${ELF2SELF}" "${SYSROOT}/user/local/lib/${MODULE}" "${APP0}/sce_module/${MODULE}" || exit 1
 done
 
 # The port's config, with dhewm3's gamepad bindings: the base game's (which
@@ -149,7 +132,7 @@ for GAME in base d3xp; do
         BINDINGS="${SRCDIR}/base/gamepad-d3xp.cfg"
     fi
     { cat "${DATADIR}/dhewm.cfg" && echo && cat "${BINDINGS}" && echo; } \
-        > "${APP0}/${GAME}/dhewm.cfg" || exit 1
+        > "${DATA}/${GAME}/dhewm.cfg" || exit 1
 done
 
 # The game data: the demo's. (The full game and Resurrection of Evil are
@@ -176,7 +159,7 @@ if [[ -z "${PK4}" ]]; then
     echo "error: no demo00.pk4 in ${DEMO}"
     exit 1
 fi
-mv "${PK4}" "${APP0}/demo/demo00.pk4" || exit 1
+mv "${PK4}" "${DATA}/demo/demo00.pk4" || exit 1
 rm -f "${RUN}"
 
 # The package's images, and its param.sfo (PS4) or param.json (PS5), with
@@ -193,39 +176,32 @@ read -r MAJOR MINOR PATCH <<< "${VERSION}"
 cd "${APP0}" || exit 1
 if [[ "${CONSOLE}" == "ps4" ]]; then
     VERSION="$(printf '%02d.%d%d' "${MAJOR}" "${MINOR}" "${PATCH}")"
-    "${MKSFO}" -i APP_TYPE=1 \
-               -i ATTRIBUTE="${ATTRIBUTE}" \
-               -i SYSTEM_VER=0 \
-               -i DOWNLOAD_DATA_SIZE="${DOWNLOAD_DATA_SIZE}" \
-               -s4 CATEGORY=gd \
-               -s128 TITLE="${TITLE}" \
-               -s12 TITLE_ID="${TITLE_ID}" \
-               -s48 CONTENT_ID="${CONTENT_ID}" \
-               -s8 APP_VER="${VERSION}" \
-               -s8 VERSION="${VERSION}" \
-               "${APP0}/sce_sys/param.sfo" || exit 1
+    "${MKPARAM}" -i APP_TYPE=1 \
+                 -i ATTRIBUTE="${ATTRIBUTE}" \
+                 -i SYSTEM_VER=0 \
+                 -i DOWNLOAD_DATA_SIZE="${DOWNLOAD_DATA_SIZE}" \
+                 -s4 CATEGORY=gd \
+                 -s128 TITLE="${TITLE}" \
+                 -s12 TITLE_ID="${TITLE_ID}" \
+                 -s48 CONTENT_ID="${CONTENT_ID}" \
+                 -s8 APP_VER="${VERSION}" \
+                 -s8 VERSION="${VERSION}" \
+                 "${APP0}/sce_sys/param.sfo" || exit 1
     "${MKGP4}" -c "${CONTENT_ID}" -o dhewm3.gp4 . || exit 1
     "${MKPKG}" -o "${SCRIPT_DIR}/dhewm3-ps4.pkg" dhewm3.gp4 || exit 1
 else
     VERSION="$(printf '%02d.%d%d%d.000' "${MAJOR}" 0 "${MINOR}" "${PATCH}")"
-    cat > "${APP0}/sce_sys/param.json" <<EOF || exit 1
-{
-  "applicationCategoryType": 0,
-  "applicationDrmType": "standard",
-  "contentId": "${CONTENT_ID}",
-  "contentVersion": "${VERSION}",
-  "downloadDataSize": ${DOWNLOAD_DATA_SIZE},
-  "localizedParameters": {
-    "defaultLanguage": "en-US",
-    "en-US": {
-      "titleName": "${TITLE}"
-    }
-  },
-  "masterVersion": "01.00",
-  "requiredSystemSoftwareVersion": "0x0100000000000000",
-  "titleId": "${TITLE_ID}"
-}
-EOF
+    "${MKPARAM}" -i applicationCategoryType=0 \
+                 -s applicationDrmType=standard \
+                 -s contentId="${CONTENT_ID}" \
+                 -s contentVersion="${VERSION}" \
+                 -i downloadDataSize="${DOWNLOAD_DATA_SIZE}" \
+                 -s localizedParameters.defaultLanguage=en-US \
+                 -s localizedParameters.en-US.titleName="${TITLE}" \
+                 -s masterVersion=01.00 \
+                 -s requiredSystemSoftwareVersion=0x0100000000000000 \
+                 -s titleId="${TITLE_ID}" \
+                 "${APP0}/sce_sys/param.json" || exit 1
     "${MKGP5}" -c "${CONTENT_ID}" -o dhewm3.gp5 . || exit 1
     "${MKPKG}" -o "${SCRIPT_DIR}/dhewm3-ps5.pkg" dhewm3.gp5 || exit 1
 fi
