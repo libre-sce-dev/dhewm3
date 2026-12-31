@@ -190,6 +190,10 @@ if [[ "${CONSOLE}" == "ps4" ]]; then
     "${MKGP4}" -c "${CONTENT_ID}" -o dhewm3.gp4 . || exit 1
     "${MKPKG}" -o "${SCRIPT_DIR}/dhewm3-ps4.pkg" dhewm3.gp4 || exit 1
 else
+    # The PS5 only shows these pictures as DDS
+    for PIC in pic0 pic1; do
+        "${MKDDS}" "${ASSETDIR}/${PIC}.png" "${APP0}/sce_sys/${PIC}.dds" || exit 1
+    done
     VERSION="$(printf '%02d.%d%d%d.000' "${MAJOR}" 0 "${MINOR}" "${PATCH}")"
     "${MKPARAM}" -i applicationCategoryType=0 \
                  -s applicationDrmType=standard \
