@@ -2,8 +2,8 @@
 Port of [dhewm3](https://github.com/dhewm/dhewm3) for jailbroken PS4s and PS5s.
 
 ## Building
-With the LibreSCE SDK and its libraries installed, which are in the
-[releases of pacbrew](https://github.com/libre-sce-dev/pacbrew/releases):
+With the LibreSCE SDK and its libraries installed, which are in
+[packages-sdk](https://github.com/LibreSCE/packages-sdk#installing):
 ```
 export LIBRE_SCE_SDK=/opt/libre-sce-sdk
 ./build-base.sh ps4

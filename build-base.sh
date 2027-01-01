@@ -58,7 +58,7 @@ done
 source "${LIBRE_SCE_SDK}/toolchain/${TOOLCHAIN}" || exit 1
 
 if ! "${PKG_CONFIG}" --exists sdl2 openal egl; then
-    echo "error: SDL2, OpenAL and Mesa are not installed in the SDK (pacbrew's packages)"
+    echo "error: SDL2, OpenAL and Mesa are not installed in the SDK (packages-sdk's packages)"
     exit 1
 fi
 
